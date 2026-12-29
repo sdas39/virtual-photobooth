@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { Heart, ArrowRight } from 'lucide-react';
+import { Heart, ArrowRight, RefreshCw, WifiOff } from 'lucide-react';
 import { PhotoboothCurtains } from './PhotoboothCurtains';
 import { FloatingHearts } from './FloatingHearts';
 
@@ -9,12 +9,16 @@ interface PartnerJoinScreenProps {
   hostName: string | null;
   onJoin: (guestName: string) => void;
   isJoining?: boolean;
+  connectionSlow?: boolean;
+  onRetryConnection?: () => void;
 }
 
 export function PartnerJoinScreen({
   hostName,
   onJoin,
   isJoining = false,
+  connectionSlow = false,
+  onRetryConnection,
 }: PartnerJoinScreenProps) {
   const [name, setName] = useState('');
 
@@ -43,6 +47,22 @@ export function PartnerJoinScreen({
               ? `${hostName} is waiting for you in the photobooth.`
               : 'Your partner is waiting for you in the photobooth.'}
           </h1>
+          {connectionSlow && !hostName && (
+            <div className="mx-auto inline-flex items-center gap-2 rounded-full bg-[#222222] px-4 py-1.5 text-xs font-medium text-white shadow">
+              <WifiOff size={13} className="text-[#FF6B81] animate-pulse" />
+              <span>Reconnecting...</span>
+              {onRetryConnection && (
+                <button
+                  type="button"
+                  onClick={onRetryConnection}
+                  className="inline-flex items-center gap-1 rounded-full bg-[#E63946] px-2.5 py-0.5 text-[11px] font-semibold text-white"
+                >
+                  <RefreshCw size={10} />
+                  <span>Retry</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <form

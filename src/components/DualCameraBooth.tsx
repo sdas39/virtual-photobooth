@@ -31,6 +31,8 @@ interface DualCameraBoothProps {
   cameraError: string | null;
   onRetryCamera: () => void;
   connectionStatus: 'connected' | 'reconnecting' | 'disconnected';
+  connectionSlow?: boolean;
+  onRetryConnection?: () => void;
   activeFilter: FilterId;
   onSelectFilter: (filter: FilterId) => void;
   sequenceStartAt: number | null;
@@ -50,6 +52,8 @@ export function DualCameraBooth({
   cameraError,
   onRetryCamera,
   connectionStatus,
+  connectionSlow = false,
+  onRetryConnection,
   activeFilter,
   onSelectFilter,
   sequenceStartAt,
@@ -226,15 +230,27 @@ export function DualCameraBooth({
         </button>
       </header>
 
-      {/* Reconnecting banner */}
-      {connectionStatus !== 'connected' && (
-        <div className="relative z-20 mb-2 flex w-full max-w-md items-center justify-center gap-2 rounded-full bg-[#222222] px-4 py-2 text-xs font-medium text-white shadow">
-          <WifiOff size={14} className="text-[#FF6B81] animate-pulse" />
-          <span>
-            {connectionStatus === 'reconnecting'
-              ? 'Reconnecting to your partner...'
-              : 'Partner disconnected — waiting to reconnect...'}
-          </span>
+      {/* Reconnecting banner (also shown if remote video takes > 10s) */}
+      {(connectionStatus !== 'connected' || (connectionSlow && !remoteStream)) && (
+        <div className="relative z-20 mb-2 flex w-full max-w-md items-center justify-between gap-2 rounded-full bg-[#222222] px-4 py-2 text-xs font-medium text-white shadow">
+          <div className="flex items-center gap-2">
+            <WifiOff size={14} className="shrink-0 text-[#FF6B81] animate-pulse" />
+            <span>
+              {connectionStatus === 'disconnected'
+                ? 'Partner disconnected — Reconnecting...'
+                : 'Reconnecting...'}
+            </span>
+          </div>
+          {onRetryConnection && (
+            <button
+              type="button"
+              onClick={onRetryConnection}
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[#E63946] px-3 py-1 text-[11px] font-semibold text-white transition hover:brightness-110 active:scale-95"
+            >
+              <RefreshCw size={11} />
+              <span>Retry</span>
+            </button>
+          )}
         </div>
       )}
 

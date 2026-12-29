@@ -17,10 +17,37 @@ import { DualCameraBooth } from '@/components/DualCameraBooth';
 import { StripStudio } from '@/components/StripStudio';
 import { RevealScreen } from '@/components/RevealScreen';
 
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:stun1.l.google.com:19302' },
+const iceServers: RTCIceServer[] = [
+  {
+    urls: 'stun:stun.relay.metered.ca:80',
+  },
+  {
+    urls: 'turn:global.relay.metered.ca:80',
+    username: '24dae3158c4daed27d30b765',
+    credential: 'DYWnO/4jysYmn2e4',
+  },
+  {
+    urls: 'turn:global.relay.metered.ca:80?transport=tcp',
+    username: '24dae3158c4daed27d30b765',
+    credential: 'DYWnO/4jysYmn2e4',
+  },
+  {
+    urls: 'turn:global.relay.metered.ca:443',
+    username: '24dae3158c4daed27d30b765',
+    credential: 'DYWnO/4jysYmn2e4',
+  },
+  {
+    urls: 'turns:global.relay.metered.ca:443?transport=tcp',
+    username: '24dae3158c4daed27d30b765',
+    credential: 'DYWnO/4jysYmn2e4',
+  },
 ];
+
+const PEER_RTC_CONFIG = {
+  iceServers,
+  iceTransportPolicy: 'all' as RTCIceTransportPolicy,
+  sdpSemantics: 'unified-plan',
+} as RTCConfiguration;
 
 function formatNowStamp(): string {
   const d = new Date();
@@ -54,6 +81,8 @@ export default function BoothRoomPage() {
   const [connectionStatus, setConnectionStatus] = useState<
     'connected' | 'reconnecting' | 'disconnected'
   >('connected');
+  const [connectionSlow, setConnectionSlow] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
 
   const [activeFilter, setActiveFilter] = useState<FilterId>('fresh');
   const [sequenceStartAt, setSequenceStartAt] = useState<number | null>(null);
@@ -175,7 +204,7 @@ export default function BoothRoomPage() {
           setTimeout(async () => {
             setScreen('camera');
             await requestCamera();
-          }, 1150);
+          }, 450);
           break;
         case 'FILTER_CHANGE':
           setActiveFilter(msg.filter);
@@ -214,8 +243,13 @@ export default function BoothRoomPage() {
 
       conn.on('open', () => {
         setConnectionStatus('connected');
-        if (roleRef.current === 'host' && hostNameRef.current) {
-          conn.send({ type: 'HOST_INFO', name: hostNameRef.current } satisfies PeerMessage);
+        setConnectionSlow(false);
+        if (roleRef.current === 'host') {
+          // Open curtains as soon as DataConnection opens (without waiting for video)
+          setCurtainsOpen(true);
+          if (hostNameRef.current) {
+            conn.send({ type: 'HOST_INFO', name: hostNameRef.current } satisfies PeerMessage);
+          }
         }
       });
 
@@ -273,8 +307,8 @@ export default function BoothRoomPage() {
 
       const peer =
         detectedRole === 'host'
-          ? new PeerClass(roomId, { config: { iceServers: ICE_SERVERS } })
-          : new PeerClass({ config: { iceServers: ICE_SERVERS } });
+          ? new PeerClass(roomId, { config: PEER_RTC_CONFIG })
+          : new PeerClass({ config: PEER_RTC_CONFIG });
 
       peerRef.current = peer;
 
@@ -318,6 +352,51 @@ export default function BoothRoomPage() {
       peerRef.current?.destroy();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
+  }, [roomId, wireDataConnection]);
+
+  // Show "Reconnecting..." / "Retry" if DataConnection or remote video takes > 10s
+  useEffect(() => {
+    const waitingForPartner =
+      (screen === 'join' && !hostName) ||
+      (screen === 'camera' && (!remoteStream || connectionStatus !== 'connected'));
+
+    if (!waitingForPartner) {
+      setConnectionSlow(false);
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      setConnectionSlow(true);
+    }, 10000);
+
+    return () => clearTimeout(timer);
+  }, [screen, hostName, remoteStream, connectionStatus, retryTick]);
+
+  const handleRetryConnection = useCallback(() => {
+    setConnectionSlow(false);
+    setConnectionStatus('reconnecting');
+    setRetryTick((t) => t + 1);
+
+    const peer = peerRef.current;
+    if (!peer || peer.destroyed) return;
+
+    if (peer.disconnected) {
+      peer.reconnect();
+    }
+
+    if (roleRef.current === 'guest') {
+      if (!dataConnRef.current || !dataConnRef.current.open) {
+        const conn = peer.connect(roomId, { reliable: true });
+        wireDataConnection(conn);
+      }
+      if (localStreamRef.current) {
+        const call = peer.call(roomId, localStreamRef.current);
+        if (call) {
+          call.on('stream', (remote) => setRemoteStream(remote));
+          mediaConnRef.current = call;
+        }
+      }
+    }
   }, [roomId, wireDataConnection]);
 
   // Guest clicks "Step inside"
@@ -419,6 +498,8 @@ export default function BoothRoomPage() {
         hostName={hostName || null}
         onJoin={handleGuestJoin}
         isJoining={isJoining}
+        connectionSlow={connectionSlow}
+        onRetryConnection={handleRetryConnection}
       />
     );
   }
@@ -437,6 +518,8 @@ export default function BoothRoomPage() {
           requestCamera();
         }}
         connectionStatus={connectionStatus}
+        connectionSlow={connectionSlow}
+        onRetryConnection={handleRetryConnection}
         activeFilter={activeFilter}
         onSelectFilter={handleSelectFilter}
         sequenceStartAt={sequenceStartAt}
