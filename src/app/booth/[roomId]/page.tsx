@@ -103,6 +103,8 @@ export default function BoothRoomPage() {
   const mediaConnRef = useRef<MediaConnection | null>(null);
   const pendingCallRef = useRef<MediaConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const cameraPromiseRef = useRef<Promise<MediaStream | null> | null>(null);
+  const remotePeerIdRef = useRef<string | null>(null);
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -122,42 +124,66 @@ export default function BoothRoomPage() {
     }
   }, []);
 
+  const wireMediaConnection = useCallback((call: MediaConnection) => {
+    mediaConnRef.current = call;
+    call.on('stream', (remote) => {
+      setRemoteStream(remote);
+      setConnectionSlow(false);
+      const el = remoteVideoRef.current;
+      if (el) {
+        if (el.srcObject !== remote) {
+          el.srcObject = remote;
+        }
+        el.play().catch(() => {});
+      }
+    });
+  }, []);
+
   const requestCamera = useCallback(async (): Promise<MediaStream | null> => {
     if (localStreamRef.current) {
       return localStreamRef.current;
     }
-    try {
-      setCameraError(null);
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: 'user',
-          width: { ideal: 1280 },
-          height: { ideal: 960 },
-        },
-        audio: false,
-      });
-      localStreamRef.current = stream;
-      setLocalStream(stream);
-
-      // Answer any incoming WebRTC call that arrived before camera was ready
-      if (pendingCallRef.current) {
-        const call = pendingCallRef.current;
-        pendingCallRef.current = null;
-        call.answer(stream);
-        call.on('stream', (remote) => setRemoteStream(remote));
-        mediaConnRef.current = call;
-      }
-
-      return stream;
-    } catch (err) {
-      const msg =
-        err instanceof DOMException && err.name === 'NotAllowedError'
-          ? 'Please allow camera access in your browser settings (Safari / Chrome), then tap "Try camera again".'
-          : 'Could not access your camera. Make sure no other app is using it and that you are on HTTPS.';
-      setCameraError(msg);
-      return null;
+    if (cameraPromiseRef.current) {
+      return cameraPromiseRef.current;
     }
-  }, []);
+    const promise = (async () => {
+      try {
+        setCameraError(null);
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: 'user',
+            width: { ideal: 1280 },
+            height: { ideal: 960 },
+          },
+          audio: false,
+        });
+        localStreamRef.current = stream;
+        setLocalStream(stream);
+
+        // Answer any incoming WebRTC call that arrived before camera was ready
+        if (pendingCallRef.current) {
+          const call = pendingCallRef.current;
+          pendingCallRef.current = null;
+          call.answer(stream);
+          wireMediaConnection(call);
+        }
+
+        return stream;
+      } catch (err) {
+        const msg =
+          err instanceof DOMException && err.name === 'NotAllowedError'
+            ? 'Please allow camera access in your browser settings (Safari / Chrome), then tap "Try camera again".'
+            : 'Could not access your camera. Make sure no other app is using it and that you are on HTTPS.';
+        setCameraError(msg);
+        return null;
+      } finally {
+        cameraPromiseRef.current = null;
+      }
+    })();
+
+    cameraPromiseRef.current = promise;
+    return promise;
+  }, [wireMediaConnection]);
 
   const tryFinalizeStrip = useCallback(() => {
     const localCount = Object.keys(localShotsRef.current).length;
@@ -241,14 +267,25 @@ export default function BoothRoomPage() {
     (conn: DataConnection) => {
       dataConnRef.current = conn;
 
-      conn.on('open', () => {
+      conn.on('open', async () => {
         setConnectionStatus('connected');
         setConnectionSlow(false);
+        remotePeerIdRef.current = conn.peer;
+
         if (roleRef.current === 'host') {
           // Open curtains as soon as DataConnection opens (without waiting for video)
           setCurtainsOpen(true);
           if (hostNameRef.current) {
             conn.send({ type: 'HOST_INFO', name: hostNameRef.current } satisfies PeerMessage);
+          }
+
+          // Wait until local MediaStream is ready, then place PeerJS media call
+          const stream = await requestCamera();
+          if (stream && peerRef.current && !peerRef.current.destroyed) {
+            const call = peerRef.current.call(conn.peer, stream);
+            if (call) {
+              wireMediaConnection(call);
+            }
           }
         }
       });
@@ -267,7 +304,7 @@ export default function BoothRoomPage() {
         setConnectionStatus('reconnecting');
       });
     },
-    [handlePeerMessage]
+    [handlePeerMessage, requestCamera, wireMediaConnection]
   );
 
   // Initialize role & PeerJS on mount
@@ -327,9 +364,9 @@ export default function BoothRoomPage() {
       peer.on('call', (call) => {
         if (localStreamRef.current) {
           call.answer(localStreamRef.current);
-          call.on('stream', (remote) => setRemoteStream(remote));
-          mediaConnRef.current = call;
+          wireMediaConnection(call);
         } else {
+          // Never drop incoming call if local stream is still loading
           pendingCallRef.current = call;
         }
       });
@@ -352,7 +389,7 @@ export default function BoothRoomPage() {
       peerRef.current?.destroy();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, [roomId, wireDataConnection]);
+  }, [roomId, wireDataConnection, wireMediaConnection]);
 
   // Show "Reconnecting..." / "Retry" if DataConnection or remote video takes > 10s
   useEffect(() => {
@@ -374,7 +411,9 @@ export default function BoothRoomPage() {
 
   const handleRetryConnection = useCallback(() => {
     setConnectionSlow(false);
-    setConnectionStatus('reconnecting');
+    if (!dataConnRef.current?.open) {
+      setConnectionStatus('reconnecting');
+    }
     setRetryTick((t) => t + 1);
 
     const peer = peerRef.current;
@@ -391,13 +430,13 @@ export default function BoothRoomPage() {
       }
       if (localStreamRef.current) {
         const call = peer.call(roomId, localStreamRef.current);
-        if (call) {
-          call.on('stream', (remote) => setRemoteStream(remote));
-          mediaConnRef.current = call;
-        }
+        if (call) wireMediaConnection(call);
       }
+    } else if (remotePeerIdRef.current && localStreamRef.current) {
+      const call = peer.call(remotePeerIdRef.current, localStreamRef.current);
+      if (call) wireMediaConnection(call);
     }
-  }, [roomId, wireDataConnection]);
+  }, [roomId, wireDataConnection, wireMediaConnection]);
 
   // Guest clicks "Step inside"
   const handleGuestJoin = async (name: string) => {
@@ -409,12 +448,14 @@ export default function BoothRoomPage() {
     setScreen('camera');
     setIsJoining(false);
 
-    if (stream && peerRef.current && !peerRef.current.destroyed) {
+    if (
+      stream &&
+      !mediaConnRef.current &&
+      peerRef.current &&
+      !peerRef.current.destroyed
+    ) {
       const call = peerRef.current.call(roomId, stream);
-      if (call) {
-        call.on('stream', (remote) => setRemoteStream(remote));
-        mediaConnRef.current = call;
-      }
+      if (call) wireMediaConnection(call);
     }
   };
 
@@ -520,6 +561,7 @@ export default function BoothRoomPage() {
         connectionStatus={connectionStatus}
         connectionSlow={connectionSlow}
         onRetryConnection={handleRetryConnection}
+        onRemoteVideoReady={() => setConnectionSlow(false)}
         activeFilter={activeFilter}
         onSelectFilter={handleSelectFilter}
         sequenceStartAt={sequenceStartAt}

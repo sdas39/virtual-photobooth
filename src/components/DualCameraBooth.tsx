@@ -33,6 +33,7 @@ interface DualCameraBoothProps {
   connectionStatus: 'connected' | 'reconnecting' | 'disconnected';
   connectionSlow?: boolean;
   onRetryConnection?: () => void;
+  onRemoteVideoReady?: () => void;
   activeFilter: FilterId;
   onSelectFilter: (filter: FilterId) => void;
   sequenceStartAt: number | null;
@@ -54,6 +55,7 @@ export function DualCameraBooth({
   connectionStatus,
   connectionSlow = false,
   onRetryConnection,
+  onRemoteVideoReady,
   activeFilter,
   onSelectFilter,
   sequenceStartAt,
@@ -66,18 +68,21 @@ export function DualCameraBooth({
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
   const [mirrored, setMirrored] = useState(true);
+  const [remoteVideoReady, setRemoteVideoReady] = useState(false);
   const [shotIndex, setShotIndex] = useState<number | null>(null);
   const [countdown, setCountdown] = useState<number | null>(null);
   const [showFlash, setShowFlash] = useState(false);
 
   const filterCfg = getFilterConfig(activeFilter);
 
-  // Bind streams to video elements
+  // Bind streams to video elements without resetting srcObject on re-renders
   useEffect(() => {
     const el = localVideoRef.current;
     if (localVideoRefOut) localVideoRefOut.current = el;
     if (el && localStream) {
-      el.srcObject = localStream;
+      if (el.srcObject !== localStream) {
+        el.srcObject = localStream;
+      }
       el.play().catch(() => {});
     }
   }, [localStream, localVideoRefOut]);
@@ -85,8 +90,14 @@ export function DualCameraBooth({
   useEffect(() => {
     const el = remoteVideoRef.current;
     if (remoteVideoRefOut) remoteVideoRefOut.current = el;
-    if (el && remoteStream) {
-      el.srcObject = remoteStream;
+    if (!remoteStream) {
+      setRemoteVideoReady(false);
+      return;
+    }
+    if (el) {
+      if (el.srcObject !== remoteStream) {
+        el.srcObject = remoteStream;
+      }
       el.play().catch(() => {});
     }
   }, [remoteStream, remoteVideoRefOut]);
@@ -230,15 +241,15 @@ export function DualCameraBooth({
         </button>
       </header>
 
-      {/* Reconnecting banner (also shown if remote video takes > 10s) */}
-      {(connectionStatus !== 'connected' || (connectionSlow && !remoteStream)) && (
+      {/* Reconnecting banner: only show "Reconnecting to your partner..." if DataConnection is not open */}
+      {(connectionStatus !== 'connected' || (connectionSlow && !remoteVideoReady)) && (
         <div className="relative z-20 mb-2 flex w-full max-w-md items-center justify-between gap-2 rounded-full bg-[#222222] px-4 py-2 text-xs font-medium text-white shadow">
           <div className="flex items-center gap-2">
             <WifiOff size={14} className="shrink-0 text-[#FF6B81] animate-pulse" />
             <span>
-              {connectionStatus === 'disconnected'
-                ? 'Partner disconnected — Reconnecting...'
-                : 'Reconnecting...'}
+              {connectionStatus !== 'connected'
+                ? 'Reconnecting to your partner...'
+                : 'Partner video taking a moment...'}
             </span>
           </div>
           {onRetryConnection && (
@@ -285,18 +296,39 @@ export function DualCameraBooth({
               key={i}
               className="relative flex-1 overflow-hidden rounded-[20px] bg-[#1D1B1C] min-h-[190px]"
             >
-              <video
-                ref={feed.videoRef}
-                autoPlay
-                playsInline
-                muted={feed.isLocal}
-                className="h-full w-full object-cover transition-all duration-200"
+              {/* Apply CSS filter on wrapper container (not directly on <video>) to prevent mobile GPU black screens */}
+              <div
+                className="h-full w-full"
                 style={{
                   filter: filterCfg.cssFilter,
-                  transform:
-                    feed.isLocal && mirrored ? 'scaleX(-1)' : 'scaleX(1)',
+                  willChange: 'filter',
+                  transform: 'translateZ(0)',
                 }}
-              />
+              >
+                <video
+                  ref={feed.videoRef}
+                  autoPlay
+                  playsInline
+                  muted={feed.isLocal}
+                  onLoadedMetadata={() => {
+                    if (!feed.isLocal) {
+                      setRemoteVideoReady(true);
+                      onRemoteVideoReady?.();
+                    }
+                  }}
+                  onPlaying={() => {
+                    if (!feed.isLocal) {
+                      setRemoteVideoReady(true);
+                      onRemoteVideoReady?.();
+                    }
+                  }}
+                  className="h-full w-full object-cover"
+                  style={{
+                    transform:
+                      feed.isLocal && mirrored ? 'scaleX(-1)' : 'scaleX(1)',
+                  }}
+                />
+              </div>
               {filterCfg.tintColor && (
                 <div
                   aria-hidden="true"
@@ -305,7 +337,7 @@ export function DualCameraBooth({
                 />
               )}
 
-              {!feed.hasStream && (
+              {!(feed.isLocal ? feed.hasStream : feed.hasStream || remoteVideoReady) && (
                 <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-white/70">
                   <Camera size={24} className="animate-pulse text-[#FF6B81]" />
                   <span className="text-xs font-medium">
