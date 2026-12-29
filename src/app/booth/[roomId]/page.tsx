@@ -112,6 +112,8 @@ export default function BoothRoomPage() {
   hostNameRef.current = hostName;
   const roleRef = useRef(role);
   roleRef.current = role;
+  const activeFilterRef = useRef(activeFilter);
+  activeFilterRef.current = activeFilter;
 
   const localShotsRef = useRef<Record<number, string>>({});
   const remoteShotsRef = useRef<Record<number, string>>({});
@@ -210,12 +212,12 @@ export default function BoothRoomPage() {
       setSequenceStartAt(null);
       setCustomization((prev) => ({
         ...prev,
-        filter: activeFilter,
+        filter: activeFilterRef.current,
         dateTime: formatNowStamp(),
       }));
       setScreen('studio');
     }
-  }, [activeFilter]);
+  }, []);
 
   const handlePeerMessage = useCallback(
     (msg: PeerMessage) => {
@@ -227,10 +229,8 @@ export default function BoothRoomPage() {
           setGuestName(msg.name);
           setConnectionStatus('connected');
           setCurtainsOpen(true);
-          setTimeout(async () => {
-            setScreen('camera');
-            await requestCamera();
-          }, 450);
+          setScreen((prev) => (prev === 'waiting' ? 'camera' : prev));
+          requestCamera();
           break;
         case 'FILTER_CHANGE':
           setActiveFilter(msg.filter);
@@ -279,6 +279,11 @@ export default function BoothRoomPage() {
             conn.send({ type: 'HOST_INFO', name: hostNameRef.current } satisfies PeerMessage);
           }
 
+          // Transition host from "Partner arrived!" to DualCameraBooth after 750ms
+          setTimeout(() => {
+            setScreen((prev) => (prev === 'waiting' ? 'camera' : prev));
+          }, 750);
+
           // Wait until local MediaStream is ready, then place PeerJS media call
           const stream = await requestCamera();
           if (stream && peerRef.current && !peerRef.current.destroyed) {
@@ -307,7 +312,12 @@ export default function BoothRoomPage() {
     [handlePeerMessage, requestCamera, wireMediaConnection]
   );
 
-  // Initialize role & PeerJS on mount
+  const wireDataConnectionRef = useRef(wireDataConnection);
+  wireDataConnectionRef.current = wireDataConnection;
+  const wireMediaConnectionRef = useRef(wireMediaConnection);
+  wireMediaConnectionRef.current = wireMediaConnection;
+
+  // Initialize role & PeerJS on mount (only depends on roomId so UI state never tears down PeerJS)
   useEffect(() => {
     if (!roomId) return;
     setRoomUrl(`${window.location.origin}/booth/${roomId}`);
@@ -353,18 +363,18 @@ export default function BoothRoomPage() {
         if (destroyed) return;
         if (detectedRole === 'guest') {
           const conn = peer.connect(roomId, { reliable: true });
-          wireDataConnection(conn);
+          wireDataConnectionRef.current(conn);
         }
       });
 
       peer.on('connection', (conn) => {
-        wireDataConnection(conn);
+        wireDataConnectionRef.current(conn);
       });
 
       peer.on('call', (call) => {
         if (localStreamRef.current) {
           call.answer(localStreamRef.current);
-          wireMediaConnection(call);
+          wireMediaConnectionRef.current(call);
         } else {
           // Never drop incoming call if local stream is still loading
           pendingCallRef.current = call;
@@ -389,7 +399,7 @@ export default function BoothRoomPage() {
       peerRef.current?.destroy();
       localStreamRef.current?.getTracks().forEach((t) => t.stop());
     };
-  }, [roomId, wireDataConnection, wireMediaConnection]);
+  }, [roomId]);
 
   // Show "Reconnecting..." / "Retry" if DataConnection or remote video takes > 10s
   useEffect(() => {
