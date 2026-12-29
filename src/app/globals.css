@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --bg-cream: #FFF7F2;
+  --text-charcoal: #222222;
+  --accent-coral: #E63946;
+  --accent-rose: #FF6B81;
+  --soft-blush: #FFE8EC;
+  --soft-peach: #FFEAD8;
+}
+
+* {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  background-color: var(--bg-cream);
+  color: var(--text-charcoal);
+  font-family: var(--font-sans), system-ui, -apple-system, sans-serif;
+  overflow-x: hidden;
+  min-height: 100dvh;
+}
+
+/* Custom animations for Virtual Photobooth */
+@keyframes floatHeart {
+  0% {
+    transform: translateY(0) scale(0.85) rotate(-6deg);
+    opacity: 0;
+  }
+  20% {
+    opacity: 0.65;
+  }
+  80% {
+    opacity: 0.45;
+  }
+  100% {
+    transform: translateY(-90px) scale(1.15) rotate(8deg);
+    opacity: 0;
+  }
+}
+
+@keyframes shutterFlash {
+  0% {
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.96;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+@keyframes printSlideOut {
+  0% {
+    transform: translateY(-88%);
+    opacity: 0.3;
+  }
+  65% {
+    transform: translateY(3%);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(0);
+    opacity: 1;
+  }
+}
+
+@keyframes pulseSoft {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.animate-float-heart {
+  animation: floatHeart 4.2s ease-in-out infinite;
+}
+
+.animate-shutter-flash {
+  animation: shutterFlash 420ms ease-out forwards;
+}
+
+.animate-print-slide {
+  animation: printSlideOut 1.45s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.animate-pulse-soft {
+  animation: pulseSoft 2.4s ease-in-out infinite;
+}
+
+/* Hide scrollbars cleanly on horizontal template carousels */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
