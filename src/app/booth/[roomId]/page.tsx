@@ -71,6 +71,7 @@ export default function BoothRoomPage() {
 
   const [hostName, setHostName] = useState<string>('');
   const [guestName, setGuestName] = useState<string>('');
+  const [hasJoined, setHasJoined] = useState(false);
   const [roomUrl, setRoomUrl] = useState<string>('');
   const [isJoining, setIsJoining] = useState(false);
 
@@ -110,6 +111,10 @@ export default function BoothRoomPage() {
 
   const hostNameRef = useRef(hostName);
   hostNameRef.current = hostName;
+  const guestNameRef = useRef(guestName);
+  guestNameRef.current = guestName;
+  const hasJoinedRef = useRef(hasJoined);
+  hasJoinedRef.current = hasJoined;
   const roleRef = useRef(role);
   roleRef.current = role;
   const activeFilterRef = useRef(activeFilter);
@@ -292,6 +297,9 @@ export default function BoothRoomPage() {
               wireMediaConnection(call);
             }
           }
+        } else if (hasJoinedRef.current && guestNameRef.current) {
+          // Re-announce guest name on reconnect without ever returning to PartnerJoinScreen
+          conn.send({ type: 'GUEST_JOIN', name: guestNameRef.current } satisfies PeerMessage);
         }
       });
 
@@ -451,7 +459,10 @@ export default function BoothRoomPage() {
   // Guest clicks "Step inside"
   const handleGuestJoin = async (name: string) => {
     setIsJoining(true);
+    setHasJoined(true);
+    hasJoinedRef.current = true;
     setGuestName(name);
+    guestNameRef.current = name;
     sendMessage({ type: 'GUEST_JOIN', name });
 
     const stream = await requestCamera();
@@ -469,10 +480,13 @@ export default function BoothRoomPage() {
     }
   };
 
-  const handleSelectFilter = (filter: FilterId) => {
+  const handleSelectFilter = useCallback((filter: FilterId) => {
     setActiveFilter(filter);
-    sendMessage({ type: 'FILTER_CHANGE', filter });
-  };
+    const conn = dataConnRef.current;
+    if (conn && conn.open) {
+      conn.send({ type: 'FILTER_CHANGE', filter } satisfies PeerMessage);
+    }
+  }, []);
 
   const handleTriggerStartSequence = () => {
     localShotsRef.current = {};
@@ -543,7 +557,7 @@ export default function BoothRoomPage() {
     );
   }
 
-  if (screen === 'join') {
+  if (screen === 'join' && !hasJoined) {
     return (
       <PartnerJoinScreen
         hostName={hostName || null}
